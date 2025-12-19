@@ -26,7 +26,7 @@ class EventGeneratorTabModule(BaseTabModule):
     def __init__(self):
         super().__init__()
         self.widget = None
-    def get_tab_title(self) -> str: return "📅 Event Matrix Generator" #
+    def get_tab_title(self) -> str: return "📅 Event Matrix Generator" 
     def get_tab_order(self) -> int: return 6 
     def get_tab_type(self) -> str: return 'core'
     def create_widget(self, parent: QWidget) -> QWidget:
@@ -111,6 +111,7 @@ class EventGeneratorTab(QWidget):
         self.app_context = app_context
         self.slots = []; self.event_wildcard = None; self.bg_wildcard = None
         self.pending_tasks = []; self.is_running = False; self.is_processing = False
+        self.generated_count = 0
         self.init_ui()
         self.app_context.subscribe("generation_completed_for_redirect", self._on_gen_finished)
 
@@ -140,15 +141,13 @@ class EventGeneratorTab(QWidget):
         right_splitter = QSplitter(Qt.Orientation.Vertical)
         self.config_table = self._create_styled_table(["이벤트 리스트", "배경 선택"])
         
-        # [수정] 미리보기 테이블 구성 및 제한 필드 추가
         preview_box = QFrame(); preview_v = QVBoxLayout(preview_box); preview_v.setContentsMargins(0,0,0,0)
-        
         preview_header_layout = QHBoxLayout()
         preview_label = QLabel("👁️ 생성 리스트 미리보기")
         preview_label.setStyleSheet("color: #aaa; font-weight: bold;")
         preview_header_layout.addWidget(preview_label)
         
-        self.preview_limit_edit = QLineEdit("100") # 최적화용 미리보기 제한 기본값
+        self.preview_limit_edit = QLineEdit("100")
         self.preview_limit_edit.setFixedWidth(60)
         self.preview_limit_edit.setStyleSheet(DARK_STYLES['compact_lineedit'])
         self.preview_limit_edit.textChanged.connect(self.update_preview_table)
@@ -164,7 +163,7 @@ class EventGeneratorTab(QWidget):
         preview_v.addWidget(self.preview_table)
         
         right_splitter.addWidget(self._wrap_table("⚙️ 이벤트별 상태/배경 설정", self.config_table))
-        right_splitter.addWidget(preview_box) # 수정된 미리보기 박스 적용
+        right_splitter.addWidget(preview_box) 
         right_splitter.setSizes([400, 600]); right_layout.addWidget(right_splitter, stretch=9)
         
         prompt_frame = QFrame(); prompt_frame.setStyleSheet(DARK_STYLES['compact_card']); pf_layout = QVBoxLayout(prompt_frame)
@@ -177,13 +176,27 @@ class EventGeneratorTab(QWidget):
         self.stop_btn = QPushButton("⏹️ 중단"); self.stop_btn.setStyleSheet(DARK_STYLES['secondary_button']); self.stop_btn.clicked.connect(self.stop_generation)
         self.save_cfg_btn = QPushButton("💾 설정 저장"); self.save_cfg_btn.setStyleSheet(DARK_STYLES['secondary_button']); self.save_cfg_btn.clicked.connect(self.save_config)
         self.load_cfg_btn = QPushButton("📂 설정 불러오기"); self.load_cfg_btn.setStyleSheet(DARK_STYLES['secondary_button']); self.load_cfg_btn.clicked.connect(self.load_config)
-        ctrl_layout.addWidget(self.stop_btn); ctrl_layout.addWidget(self.save_cfg_btn); ctrl_layout.addWidget(self.load_cfg_btn); ctrl_layout.addStretch()
+        
+        ctrl_layout.addWidget(self.stop_btn); ctrl_layout.addWidget(self.save_cfg_btn); ctrl_layout.addWidget(self.load_cfg_btn)
+        ctrl_layout.addWidget(QLabel("최대 생성 제한:", styleSheet="color: #aaa; margin-left: 10px;"))
+        self.max_limit_edit = QLineEdit("0")
+        self.max_limit_edit.setFixedWidth(50)
+        self.max_limit_edit.setStyleSheet(DARK_STYLES['compact_lineedit'])
+        ctrl_layout.addWidget(self.max_limit_edit)
+        ctrl_layout.addStretch()
         
         self.loop_gen_cb = QCheckBox("♻️ 반복 순회"); self.loop_gen_cb.setStyleSheet(DARK_STYLES['dark_checkbox'])
         self.external_prompt_cb = QCheckBox("🎨 메인 모듈 프롬프트 설정 사용"); self.external_prompt_cb.setStyleSheet(DARK_STYLES['dark_checkbox'])
         self.automation_delay_cb = QCheckBox("🤖 자동화 지연시간 연동"); self.automation_delay_cb.setStyleSheet(DARK_STYLES['dark_checkbox'])
         ctrl_layout.addWidget(self.loop_gen_cb); ctrl_layout.addWidget(self.external_prompt_cb); ctrl_layout.addWidget(self.automation_delay_cb)
         
+        # [수정] 입력창 -> 라벨 순서로 변경
+        self.start_id_edit = QLineEdit("1")
+        self.start_id_edit.setFixedWidth(40)
+        self.start_id_edit.setStyleSheet(DARK_STYLES['compact_lineedit'])
+        ctrl_layout.addWidget(self.start_id_edit)
+        ctrl_layout.addWidget(QLabel("번부터 생성", styleSheet="color: #aaa; margin-left: 5px;"))
+
         self.send_btn = QPushButton("🚀 생성 시작"); self.send_btn.setStyleSheet(DARK_STYLES['primary_button'])
         self.send_btn.setFixedHeight(40); self.send_btn.setMinimumWidth(120); self.send_btn.clicked.connect(self.start_generation)
         ctrl_layout.addWidget(self.send_btn); right_layout.addLayout(ctrl_layout)
@@ -222,7 +235,8 @@ class EventGeneratorTab(QWidget):
             "negative": self.neg_edit.toPlainText(),
             "loop": self.loop_gen_cb.isChecked(),
             "ext_prompt": self.external_prompt_cb.isChecked(),
-            "ext_delay": self.automation_delay_cb.isChecked()
+            "ext_delay": self.automation_delay_cb.isChecked(),
+            "max_limit": self.max_limit_edit.text()
         }
         for i in range(self.config_table.rowCount()):
             bg_cb = self.config_table.cellWidget(i, 1)
@@ -279,6 +293,7 @@ class EventGeneratorTab(QWidget):
             self.loop_gen_cb.setChecked(data.get("loop", False))
             self.external_prompt_cb.setChecked(data.get("ext_prompt", False))
             self.automation_delay_cb.setChecked(data.get("ext_delay", False))
+            self.max_limit_edit.setText(data.get("max_limit", "0"))
 
             self.generate_matrix()
             
@@ -300,10 +315,11 @@ class EventGeneratorTab(QWidget):
     def start_generation(self):
         if self.preview_table.rowCount() == 0 or self.is_running: return
         self.is_running = True; self.send_btn.setEnabled(False)
-        self._prepare_tasks_list()
+        self.generated_count = 0 
+        self._prepare_tasks_list(is_initial=True)
         self._process_next()
 
-    def _prepare_tasks_list(self):
+    def _prepare_tasks_list(self, is_initial=False):
         self.pending_tasks = []
         wm = self.app_context.wildcard_manager; event_lines = wm.wildcard_dict_tree.get(self.event_wildcard, [])
         bg_lines = wm.wildcard_dict_tree.get(self.bg_wildcard, []) if self.bg_wildcard else [""]
@@ -313,7 +329,6 @@ class EventGeneratorTab(QWidget):
         postfix = (pe_mod.post_textedit.toPlainText() if pe_mod else "") if self.external_prompt_cb.isChecked() else self.postfix_edit.toPlainText()
         neg = (main_win.negative_prompt_textedit.toPlainText() if hasattr(main_win, 'negative_prompt_textedit') else "") if self.external_prompt_cb.isChecked() else self.neg_edit.toPlainText()
         
-        # [주의] 전체 생성은 미리보기 제한과 상관없이 모든 조합을 생성합니다.
         char_count = 1
         if self.slots and self.slots[0].state_files:
              char_count = len(wm.wildcard_dict_tree.get(self.slots[0].state_files[0], []))
@@ -331,14 +346,30 @@ class EventGeneratorTab(QWidget):
                         if c_idx < len(lines): char_line = lines[c_idx]
                     char_list.append(char_line)
                 self.pending_tasks.append({"input": full_input, "negative_prompt": neg, "characters": char_list, "uc": [""] * len(char_list)})
+        
+        if is_initial:
+            try:
+                start_id = int(self.start_id_edit.text())
+                if 1 < start_id <= len(self.pending_tasks):
+                    self.pending_tasks = self.pending_tasks[start_id-1:]
+                    print(f"🚀 {start_id}번 ID부터 생성을 시작합니다.")
+            except ValueError: pass
 
     def _process_next(self):
         if not self.is_running or self.is_processing: return
         
+        # [수정] 시작 전 제한 체크 추가
+        try:
+            max_limit = int(self.max_limit_edit.text())
+            if max_limit > 0 and self.generated_count >= max_limit:
+                print(f"⏹️ 최대 생성 제한({max_limit})에 도달하여 중단합니다.")
+                self.stop_generation(); return
+        except: pass
+
         if not self.pending_tasks:
             if self.loop_gen_cb.isChecked():
                 print("♻️ 반복 순회 활성화: 리스트를 다시 생성하여 시작합니다.")
-                self._prepare_tasks_list()
+                self._prepare_tasks_list(is_initial=False)
             else:
                 self.stop_generation(); return
 
@@ -366,8 +397,18 @@ class EventGeneratorTab(QWidget):
         except Exception as e: print(f"생성 오류: {e}"); self.stop_generation()
 
     def _on_gen_finished(self, data=None):
-        if self.is_running:
+        # [수정] is_processing 가드를 사용하여 이중 카운트 방지
+        if self.is_running and self.is_processing:
             self.is_processing = False
+            self.generated_count += 1 
+            
+            try:
+                max_limit = int(self.max_limit_edit.text())
+                if max_limit > 0 and self.generated_count >= max_limit:
+                    print(f"⏹️ 최대 생성 제한({max_limit})에 도달했습니다.")
+                    self.stop_generation(); return
+            except ValueError: pass
+                
             QTimer.singleShot(500, self._process_next)
 
     def stop_generation(self):
@@ -428,18 +469,14 @@ class EventGeneratorTab(QWidget):
         preview_headers.extend([f"캐릭터 {i+1}" for i in range(len(self.slots))])
         self.preview_table.setColumnCount(len(preview_headers)); self.preview_table.setHorizontalHeaderLabels(preview_headers); self.preview_table.setRowCount(0)
         
-        # [수정] 미리보기 최대 제한 로직 적용
-        try:
-            limit = int(self.preview_limit_edit.text())
-        except ValueError:
-            limit = 100
+        try: limit = int(self.preview_limit_edit.text())
+        except ValueError: limit = 100
             
         bg_lines = wm.wildcard_dict_tree.get(self.bg_wildcard, []) if self.bg_wildcard else [""]
         row_idx = 0
         for c_idx in range(char_count):
             for e_idx, ev_line in enumerate(event_lines):
-                if row_idx >= limit: # 설정된 제한 수 도달 시 중단
-                    break
+                if row_idx >= limit: break
                 
                 self.preview_table.insertRow(row_idx); col_ptr = 0
                 self.preview_table.setItem(row_idx, col_ptr, QTableWidgetItem(str(row_idx + 1))); col_ptr += 1
@@ -454,8 +491,7 @@ class EventGeneratorTab(QWidget):
                         if c_idx < len(lines): char_text = lines[c_idx]
                     self.preview_table.setCellWidget(row_idx, col_ptr, self._create_drag_cell(char_text, text_color)); col_ptr += 1
                 row_idx += 1
-            if row_idx >= limit:
-                break
+            if row_idx >= limit: break
         self.preview_table.setColumnWidth(0, 45)
 
     def _get_module(self, name):
